@@ -10135,6 +10135,82 @@ document.addEventListener('keydown',e=>{const v=$('clientsItemCardView');if(e.ke
   setInterval(() => { refresh(false); }, 5000);
 })();
 </script>
-<div id="buildTag" style="position:fixed;bottom:4px;left:6px;z-index:99999;font:11px/1 sans-serif;background:#0EA5A4;color:#fff;padding:3px 7px;border-radius:8px;opacity:.85;pointer-events:none;">نسخة ١٢-١٢ (٢) • اكتمال المستندات</div>
+<div id="buildTag" style="position:fixed;bottom:4px;left:6px;z-index:99999;font:11px/1 sans-serif;background:#0EA5A4;color:#fff;padding:3px 7px;border-radius:8px;opacity:.85;pointer-events:none;">نسخة ١٢-١٢ (٣) • بحث + مساحة</div>
+<script>
+/* ===== بحث شامل + عدّاد المساحة ===== */
+(function(){
+const $=id=>document.getElementById(id), E=s=>escapeHtml(String(s==null?'':s));
+const KEY='gsIdx1', QK='gsQuotaGB';
+let IDX={files:[],bytes:0,at:0,n:0}, busy=false;
+try{const j=JSON.parse(localStorage.getItem(KEY)||'null'); if(j&&j.files) IDX=j;}catch(e){}
+const norm=s=>String(s==null?'':s).toLowerCase().replace(/[\u064B-\u0652\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+const fmt=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':b>=1048576?(b/1048576).toFixed(1)+' MB':Math.round(b/1024)+' KB';
+const quota=()=>Math.max(0.1,parseFloat(localStorage.getItem(QK)||'1'))*1073741824;
+function jobs(){const j=[];
+  (typeof loadClients==='function'?loadClients():[]).forEach(c=>j.push({k:'c',o:c.id,on:c.name,col:()=>clientDocsCol(c.id)}));
+  (typeof poasCache!=='undefined'?poasCache:[]).forEach(p=>j.push({k:'p',o:p.id,on:p.name||p.title||'',col:()=>poaFilesCol(p.id)}));
+  (typeof tripsCache!=='undefined'?tripsCache:[]).forEach(t=>j.push({k:'t',o:t.id,on:t.title||t.client||t.clientName||t.name||'',col:()=>tripReceiptsCol(t.id)}));
+  return j;}
+async function scan(onP){
+  if(busy) return; busy=true; const files=[]; let bytes=0, J=jobs(), done=0;
+  try{
+    for(let i=0;i<J.length;i+=4){
+      await Promise.all(J.slice(i,i+4).map(async x=>{try{const c=x.col(); if(!c) return; const sn=await c.get();
+        sn.docs.forEach(d=>{const f=d.data(), sz=f.size||(f.dataUrl?f.dataUrl.length:0); bytes+=sz; files.push({n:f.name||'',s:sz,d:f.date||'',k:x.k,o:x.o,on:x.on,fd:f.folder||''});});}catch(e){}}));
+      done=Math.min(J.length,i+4); if(onP) onP(done,J.length);
+    }
+    IDX={files,bytes,at:Date.now(),n:files.length};
+    try{localStorage.setItem(KEY,JSON.stringify(IDX));}catch(e){}
+  } finally{busy=false;}
+  paintMeter();
+}
+function ago(t){if(!t) return 'لم يُقَس بعد'; const m=Math.round((Date.now()-t)/60000); return m<1?'الآن':m<60?'من '+m+' دقيقة':m<1440?'من '+Math.round(m/60)+' ساعة':'من '+Math.round(m/1440)+' يوم';}
+/* ---- عدّاد المساحة ---- */
+function paintMeter(){
+  const box=$('gsMeter'); if(!box) return;
+  const q=quota(), u=IDX.bytes, p=Math.min(100,u/q*100), col=p>=90?'var(--red)':p>=70?'#e69a00':'var(--green)';
+  box.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><b>💾 المساحة المستخدمة</b><span style="font-size:12px;color:var(--navy-dim);">'+(IDX.at?E(fmt(u))+' من '+E(fmt(q))+' • '+p.toFixed(1)+'%':'اضغط تحديث للقياس')+'</span></div>'+
+  '<div style="height:12px;background:var(--line);border-radius:12px;margin:8px 0;overflow:hidden;"><i style="display:block;height:100%;width:'+p+'%;background:'+col+';"></i></div>'+
+  '<div style="font-size:11.5px;color:var(--navy-dim);">'+(IDX.at?IDX.n+' ملف • ':'')+'آخر قياس: '+ago(IDX.at)+'<br>تقدير لملفات العملاء والتوكيلات وإيصالات المشاوير. الرقم الرسمي في Firebase Console ← Usage.</div>'+
+  '<div class="row-actions" style="margin-top:8px;"><button class="act btn-ghost btn-small" id="gsMRef">🔄 تحديث</button><button class="act btn-ghost btn-small" id="gsMQ">⚙️ السعة: '+(quota()/1073741824)+' GB</button></div>';
+  $('gsMRef').onclick=async()=>{$('gsMRef').textContent='جارٍ القياس…';await scan((d,t)=>{$('gsMRef')&&($('gsMRef').textContent='جارٍ القياس '+d+'/'+t);});};
+  $('gsMQ').onclick=()=>{const v=prompt('السعة المتاحة بالجيجا (الخطة المجانية لـ Firestore = 1). غيّرها لو رقّيت الخطة:',String(quota()/1073741824));
+    if(v&&parseFloat(v)>0){localStorage.setItem(QK,String(parseFloat(v)));paintMeter();}};
+}
+/* ---- البحث ---- */
+const css=document.createElement('style');
+css.textContent='#gsOv{position:fixed;inset:0;z-index:9998;background:var(--paper);display:none;flex-direction:column}#gsOv.open{display:flex}#gsOv .gh{display:flex;gap:8px;padding:12px;background:var(--navy)}#gsOv input{flex:1;padding:12px;border-radius:12px;border:0;font:inherit;font-size:16px}#gsOv .gb{overflow:auto;padding:12px;flex:1}#gsOv h4{margin:14px 0 6px;color:var(--navy)}#gsOv .gr{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;margin:6px 0;cursor:pointer}#gsOv .gr small{color:var(--navy-dim);display:block}#gsOv mark{background:var(--bronze-soft)}#gsMeter{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:14px}';
+document.head.appendChild(css);
+const ov=document.createElement('div'); ov.id='gsOv';
+ov.innerHTML='<div class="gh"><input id="gsQ" type="search" placeholder="🔍 اسم شركة / رقم تسجيل ضريبي / اسم ملف…"><button class="act btn-ghost" id="gsX">✕</button></div><div class="gb" id="gsB"></div>';
+document.body.appendChild(ov);
+const mk=(t,h)=>'<h4>'+t+'</h4>'+h;
+function doSearch(){
+  const q=norm($('gsQ').value.trim()), B=$('gsB'); if(!q){B.innerHTML='<p style="color:var(--navy-dim)">اكتب كلمة للبحث في العملاء والتوكيلات والملفات.</p>'+(IDX.at?'':'<p>⏳ لسه ما اتعملش فهرس للملفات، هيتعمل تلقائي.</p>');return;}
+  const res={c:[],p:[],f:[]};
+  (loadClients()||[]).forEach(c=>{for(const [k,v] of Object.entries(c)){if(typeof v!=='string'&&typeof v!=='number')continue;const t=String(v);if(t.length>200||k==='id')continue;if(norm(t).includes(q)){res.c.push({id:c.id,t:c.name||'—',m:(k==='name'?'':t)});break;}}});
+  (typeof poasCache!=='undefined'?poasCache:[]).forEach(p=>{for(const [k,v] of Object.entries(p)){if(typeof v!=='string')continue;if(v.length>200||k==='id')continue;if(norm(v).includes(q)){res.p.push({id:p.id,t:p.name||p.title||v,m:k==='name'?'':v});break;}}});
+  IDX.files.forEach(f=>{if(norm(f.n+' '+f.on).includes(q)) res.f.push(f);});
+  let h='';
+  if(res.c.length) h+=mk('🏢 العملاء ('+res.c.length+')',res.c.slice(0,25).map(r=>'<div class="gr" data-a="c" data-id="'+E(r.id)+'"><b>'+E(r.t)+'</b>'+(r.m?'<small>'+E(r.m)+'</small>':'')+'</div>').join(''));
+  if(res.p.length) h+=mk('📜 التوكيلات ('+res.p.length+')',res.p.slice(0,25).map(r=>'<div class="gr" data-a="p" data-id="'+E(r.id)+'"><b>'+E(r.t)+'</b>'+(r.m?'<small>'+E(r.m)+'</small>':'')+'</div>').join(''));
+  if(res.f.length) h+=mk('📎 الملفات ('+res.f.length+')',res.f.slice(0,40).map(f=>'<div class="gr" data-a="f'+f.k+'" data-id="'+E(f.o)+'"><b>'+E(f.n)+'</b><small>'+({c:'مستندات عميل',p:'توكيل',t:'إيصال مشوار'}[f.k])+(f.on?' — '+E(f.on):'')+' • '+fmt(f.s)+(f.d?' • '+E(f.d):'')+'</small></div>').join(''));
+  B.innerHTML=h||'<p style="color:var(--navy-dim)">مفيش نتائج.'+(busy?' (الفهرس لسه بيتبني…)':'')+'</p>';
+  B.querySelectorAll('.gr').forEach(el=>el.onclick=()=>go(el.dataset.a,el.dataset.id));
+}
+function go(a,id){ov.classList.remove('open');
+  if(a==='c'||a==='fc'){activateTab('clients');openClientHub(id);if(a==='fc')openCategorySection('مستندات');}
+  else if(a==='p'||a==='fp'){activateTab('poas');setTimeout(()=>{try{openPoaDetail(id);}catch(e){}},80);}
+  else if(a==='ft'){activateTab('log');}
+}
+async function openSearch(){ov.classList.add('open');$('gsQ').focus();doSearch();
+  if(!IDX.at&&!busy){$('gsB').insertAdjacentHTML('afterbegin','<p id="gsP">⏳ جارٍ فهرسة الملفات…</p>');await scan((d,t)=>{const p=$('gsP');if(p)p.textContent='⏳ فهرسة الملفات '+d+'/'+t;});doSearch();}}
+$('gsQ').oninput=doSearch; $('gsX').onclick=()=>ov.classList.remove('open');
+const nb=$('notifBtn'), b=document.createElement('button'); b.type='button'; b.className=nb.className; b.id='gsBtn'; b.title='بحث شامل'; b.setAttribute('aria-label','بحث شامل');
+b.innerHTML='<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg>'; b.onclick=openSearch; nb.parentNode.insertBefore(b,nb);
+const hm=$('summaryCards'); const mt=document.createElement('div'); mt.id='gsMeter'; hm.parentNode.insertBefore(mt,hm); paintMeter();
+})();
+
+</script>
 </body>
 </html>
