@@ -10135,7 +10135,7 @@ document.addEventListener('keydown',e=>{const v=$('clientsItemCardView');if(e.ke
   setInterval(() => { refresh(false); }, 5000);
 })();
 </script>
-<div id="buildTag" style="position:fixed;bottom:4px;left:6px;z-index:99999;font:11px/1 sans-serif;background:#0EA5A4;color:#fff;padding:3px 7px;border-radius:8px;opacity:.85;pointer-events:none;">نسخة ١٢-١٢ (٣) • بحث + مساحة</div>
+<div id="buildTag" style="position:fixed;bottom:4px;left:6px;z-index:99999;font:11px/1 sans-serif;background:#0EA5A4;color:#fff;padding:3px 7px;border-radius:8px;opacity:.85;pointer-events:none;">نسخة ١٢-١٢ (٤) • إعدادات</div>
 <script>
 /* ===== بحث شامل + عدّاد المساحة ===== */
 (function(){
@@ -10209,6 +10209,24 @@ $('gsQ').oninput=doSearch; $('gsX').onclick=()=>ov.classList.remove('open');
 const nb=$('notifBtn'), b=document.createElement('button'); b.type='button'; b.className=nb.className; b.id='gsBtn'; b.title='بحث شامل'; b.setAttribute('aria-label','بحث شامل');
 b.innerHTML='<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg>'; b.onclick=openSearch; nb.parentNode.insertBefore(b,nb);
 const hm=$('summaryCards'); const mt=document.createElement('div'); mt.id='gsMeter'; hm.parentNode.insertBefore(mt,hm); paintMeter();
+})();
+
+</script>
+<script>
+/* ===== تاب الإعدادات (زي ميزان) ===== */
+(function(){
+const nav=document.getElementById('tabsNav'), home=document.getElementById('panel-home');
+if(!nav||!home||document.getElementById('panel-settings')) return;
+const t=document.createElement('template'); t.innerHTML="<button data-tab=\"settings\"><span class=\"ic-wrap\"><svg class=\"ic\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z\"/></svg></span><span class=\"lbl\">الإعدادات</span></button>"; const b=t.content.firstElementChild;
+const anchor=document.getElementById('ownerTabBtn'); nav.insertBefore(b, anchor||null);
+const p=document.createElement('div'); p.className='panel'; p.id='panel-settings';
+const mt=document.getElementById('gsMeter');
+if(mt){const s=document.createElement('section'); s.innerHTML='<h2>التخزين</h2>'; s.appendChild(mt); p.appendChild(s);}
+const want=['الحساب','إعدادات التنبيهات','نسخة احتياطية'];
+Array.from(home.querySelectorAll(':scope > section')).forEach(s=>{const h=s.querySelector('h2'); if(h&&want.includes(h.textContent.trim())) p.appendChild(s);});
+home.parentNode.insertBefore(p, home.nextSibling);
+const _at=window.activateTab;
+window.activateTab=function(n){const r=_at.apply(this,arguments); if(n==='settings'){try{renderAccountSection();}catch(e){}} return r;};
 })();
 
 </script>
