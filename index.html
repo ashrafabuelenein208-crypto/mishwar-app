@@ -2982,7 +2982,7 @@ async function toggleOwnerTripReceipts(idx){
     box.innerHTML = files.length
       ? '<div style="display:flex;flex-wrap:wrap;gap:10px;padding:8px 0;">' + files.map((f, i) => `
           <div style="text-align:center;">
-            <img src="${f.dataUrl}" alt="" style="width:96px;height:96px;object-fit:cover;border-radius:10px;border:1px solid #d5dde6;cursor:pointer;" onclick="openOwnerTripReceipt(${idx},${i})">
+            ${isPdfFile(f) ? `<div style="width:96px;height:96px;display:grid;place-items:center;font-size:38px;border-radius:10px;border:1px solid #d5dde6;cursor:pointer;" onclick="openOwnerTripReceipt(${idx},${i})">📕</div>` : `<img src="${f.dataUrl}" alt="" style="width:96px;height:96px;object-fit:cover;border-radius:10px;border:1px solid #d5dde6;cursor:pointer;" onclick="openOwnerTripReceipt(${idx},${i})">`}
             <div style="font-size:11px;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><bdi>${escapeHtml(f.name || '')}</bdi></div>
           </div>`).join('') + '</div>'
       : '<div class="empty" style="padding:10px;">مفيش إيصالات مرفوعة للمشوار ده</div>';
@@ -2993,7 +2993,7 @@ async function toggleOwnerTripReceipts(idx){
 }
 function openOwnerTripReceipt(idx, i){
   const f = (ownerTripRcFiles[idx] || [])[i];
-  if(f) openImgLightbox(f.dataUrl);
+  if(f){ if(isPdfFile(f)) openPdfLightbox(f.dataUrl, f.name); else openImgLightbox(f.dataUrl); }
 }
 
 function openEmployeeLedger(uid, email){
@@ -3399,7 +3399,7 @@ async function renderOwnerClientDetail(){
             <tr>
               <td colspan="6">
                 <div class="attach-box" style="margin:0;">
-                  <input type="file" accept="image/*" multiple onchange="handleOwnerEntryFileUpload('${clientId}','${e.id}', this)">
+                  <input type="file" accept="image/*,application/pdf" multiple onchange="handleOwnerEntryFileUpload('${clientId}','${e.id}', this)">
                   <div class="attach-list">
                     ${fileRows || '<div class="empty" style="padding:14px;">مفيش إيصالات مرفوعة للحركة دي لسه</div>'}
                   </div>
@@ -4703,7 +4703,7 @@ async function renderClientsTab(){
   body.innerHTML = clients.map(c => `
     <div class="poa-row" style="flex-wrap:wrap;align-items:flex-start;">
       <div class="info" style="flex:1 1 220px;min-width:0;">
-        <div class="poa-card-name" style="cursor:pointer;" onclick="openClientHub('${c.id}')">${escapeHtml(c.name)} ${anyWarn(c)?'⚠️':''}</div>
+        <div class="poa-card-name" style="cursor:pointer;" onclick="openClientHub('${c.id}')">${escapeHtml(c.name)} ${anyWarn(c)?'⚠️':''}${cdDocsBadge(c)}</div>
         <div style="font-size:12.5px;color:var(--navy-dim);margin-top:2px;">
           ${escapeHtml(c.tradeName) || ''}${c.tradeName && c.phone ? ' · ' : ''}${escapeHtml(c.phone) || ''}
         </div>
@@ -5333,7 +5333,7 @@ async function renderLogTab(){
         <tr>
           <td colspan="8">
             <div class="attach-box" style="margin:0;">
-              <input type="file" accept="image/*" multiple onchange="handleTripFileUpload('${t.id}', this)">
+              <input type="file" accept="image/*,application/pdf" multiple onchange="handleTripFileUpload('${t.id}', this)">
               <div class="attach-list">
                 ${fileRows || '<div class="empty" style="padding:14px;">مفيش إيصالات مرفوعة للمشوار ده لسه</div>'}
               </div>
@@ -5726,7 +5726,7 @@ async function renderClientDetailBody(){
     body.innerHTML = '<div class="empty">جارٍ التحميل...</div>';
     let files = [];
     try{ files = (await getFilesForClient(c.id)).filter(f => (f.folder||'general') === 'general'); }catch(e){}
-    body.innerHTML = `
+    body.innerHTML = cdDocsStatusHtml(c) + `
       <div class="attach-box" style="margin:0;">
         <input type="file" multiple onchange="uploadClientDetailFile('general', this)">
         <div class="attach-list">${cdFileRows(files) || '<div class="empty" style="padding:14px;">مفيش مستندات مرفوعة لسه</div>'}</div>
@@ -5757,6 +5757,42 @@ async function renderClientDetailBody(){
       </div>
     </div>`;
   }).join('');
+}
+/* ---------- اكتمال مستندات المنشأة ---------- */
+const CD_DOC_STATUS = { missing:['❌ ناقصة','#c0392b'], partial:['⏳ ناقصة جزئيًا','#d98e04'], complete:['✅ مكتملة','#1e8e5a'] };
+function cdDocsBadge(c){
+  const st = c.docsStatus; if(!st || !CD_DOC_STATUS[st]) return '';
+  const pct = (typeof c.docsPct === 'number') ? ' ' + c.docsPct + '%' : '';
+  return `<span style="font-size:11.5px;font-weight:700;color:${CD_DOC_STATUS[st][1]};margin-inline-start:6px;">${CD_DOC_STATUS[st][0]}${pct}</span>`;
+}
+function cdDocsStatusHtml(c){
+  const st = c.docsStatus || '', pct = (typeof c.docsPct === 'number') ? c.docsPct : 0;
+  const btn = (k) => `<button class="act ${st===k?'btn-primary':'btn-ghost'} btn-small" onclick="cdSetDocsStatus('${k}')">${CD_DOC_STATUS[k][0]}</button>`;
+  return `<div class="attach-box" style="margin:0 0 12px;">
+    <div style="font-weight:800;margin-bottom:8px;">حالة اكتمال مستندات المنشأة</div>
+    <div class="row-actions" style="margin-bottom:8px;">${btn('missing')}${btn('partial')}${btn('complete')}</div>
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+      <input type="range" min="0" max="100" step="5" value="${pct}" style="flex:1;" oninput="document.getElementById('cdPctLbl').textContent=this.value+'%'" onchange="cdSetDocsPct(this.value)">
+      <b id="cdPctLbl" class="num" style="min-width:42px;">${pct}%</b>
+    </div>
+    <textarea id="cdDocsMissing" rows="2" placeholder="إيه الناقص؟ (مثال: صورة البطاقة، عقد التأسيس…)" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--line);border-radius:8px;font:inherit;" onchange="cdSaveDocsPatch({docsMissing:this.value.trim()})">${escapeHtml(c.docsMissing||'')}</textarea>
+    <div style="font-size:11.5px;color:var(--navy-dim);margin-top:4px;">${c.docsUpdatedAt ? 'آخر تحديث: ' + escapeHtml(c.docsUpdatedAt) : ''}</div>
+  </div>`;
+}
+async function cdSaveDocsPatch(patch){
+  const c = loadClients().find(x=>x.id===cdClientId), col = officeClientsCol();
+  if(!c || !col) return;
+  Object.keys(patch).forEach(k=>{ if(patch[k]===undefined) delete patch[k]; });
+  patch.docsUpdatedAt = todayStr();
+  Object.assign(c, patch);
+  try{ await col.doc(c.id).set(patch, { merge: true }); }
+  catch(err){ alert('تعذّر حفظ حالة المستندات: ' + (err && err.message ? err.message : 'غير معروف')); }
+  renderClientDetailBody();
+}
+function cdSetDocsStatus(k){ cdSaveDocsPatch({ docsStatus:k, docsPct: k==='complete' ? 100 : (k==='missing' ? 0 : undefined) }); }
+function cdSetDocsPct(v){
+  const n = Math.max(0, Math.min(100, parseInt(v,10)||0));
+  cdSaveDocsPatch({ docsPct:n, docsStatus: n>=100 ? 'complete' : (n<=0 ? 'missing' : 'partial') });
 }
 function cdFileRows(files){
   return files.map(f => `
@@ -5815,22 +5851,36 @@ async function getFilesForTrip(tripId){
   return snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
 }
 
+/* قبول صور وPDF بنفس الطريقة (ضغط الصور / ضغط الـ PDF تلقائيًا) */
+async function receiptToStored(file){
+  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name||'');
+  let dataUrl;
+  if(isPdf){
+    dataUrl = await pdfToSafeDataUrl(file);
+  } else {
+    dataUrl = await compressImageToDataUrl(file, 1000, 0.7);
+    if(dataUrl.length > FIRESTORE_SAFE_MEDIA_BYTES) dataUrl = await compressImageToDataUrl(file, 700, 0.55);
+    if(dataUrl.length > FIRESTORE_SAFE_MEDIA_BYTES) dataUrl = await compressImageToDataUrl(file, 500, 0.4);
+  }
+  if(dataUrl.length > FIRESTORE_SAFE_MEDIA_BYTES){
+    alert(`الملف "${file.name}" كبير جدًا حتى بعد الضغط. ${isPdf ? 'قسّمه لملفين أو أكتر.' : 'جرب صورة أصغر.'}`);
+    return null;
+  }
+  return { dataUrl, fileType: isPdf ? 'pdf' : 'image' };
+}
 async function addFilesToTrip(tripId, fileList){
   const col = tripReceiptsCol(tripId);
   if(!col) return;
   for(const file of Array.from(fileList)){
-    let dataUrl = await compressImageToDataUrl(file, 1000, 0.7);
-    if(dataUrl.length > FIRESTORE_SAFE_MEDIA_BYTES) dataUrl = await compressImageToDataUrl(file, 700, 0.55);
-    if(dataUrl.length > FIRESTORE_SAFE_MEDIA_BYTES) dataUrl = await compressImageToDataUrl(file, 500, 0.4);
-    if(dataUrl.length > FIRESTORE_SAFE_MEDIA_BYTES){
-      alert(`الصورة "${file.name}" كبيرة جدًا حتى بعد الضغط. جرب صورة تانية أصغر.`);
-      continue;
-    }
+    const _r = await receiptToStored(file);
+    if(!_r) continue;
+    const dataUrl = _r.dataUrl;
     await col.add({
       name: file.name,
       size: dataUrl.length,
       date: todayStr(),
       dataUrl,
+      fileType: _r.fileType,
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
     });
   }
@@ -5848,6 +5898,7 @@ async function downloadTripFile(id, tripId){
   const files = await getFilesForTrip(tripId);
   const f = files.find(x=>x.id===id);
   if(!f) return;
+  if(isPdfFile(f)){ openPdfLightbox(f.dataUrl, f.name); return; }
   openImgLightbox(f.dataUrl);
 }
 
@@ -5860,7 +5911,7 @@ function toggleTripReceipts(id){
 async function handleTripFileUpload(tripId, inputEl){
   if(!inputEl.files.length) return;
   const statusLabel = inputEl.parentElement.querySelector('.upload-status');
-  if(statusLabel) statusLabel.textContent = 'جارٍ رفع الصور...';
+  if(statusLabel) statusLabel.textContent = 'جارٍ رفع الملفات...';
   try{
     await addFilesToTrip(tripId, inputEl.files);
   }catch(err){
@@ -5889,18 +5940,15 @@ async function addFilesToOwnerEntry(clientId, entryId, fileList){
   const col = ownerEntryReceiptsCol(clientId, entryId);
   if(!col) return;
   for(const file of Array.from(fileList)){
-    let dataUrl = await compressImageToDataUrl(file, 1000, 0.7);
-    if(dataUrl.length > FIRESTORE_SAFE_MEDIA_BYTES) dataUrl = await compressImageToDataUrl(file, 700, 0.55);
-    if(dataUrl.length > FIRESTORE_SAFE_MEDIA_BYTES) dataUrl = await compressImageToDataUrl(file, 500, 0.4);
-    if(dataUrl.length > FIRESTORE_SAFE_MEDIA_BYTES){
-      alert(`الصورة "${file.name}" كبيرة جدًا حتى بعد الضغط. جرب صورة تانية أصغر.`);
-      continue;
-    }
+    const _r = await receiptToStored(file);
+    if(!_r) continue;
+    const dataUrl = _r.dataUrl;
     await col.add({
       name: file.name,
       size: dataUrl.length,
       date: todayStr(),
       dataUrl,
+      fileType: _r.fileType,
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
     });
   }
@@ -5932,7 +5980,7 @@ function toggleOwnerEntryReceipts(id){
 async function handleOwnerEntryFileUpload(clientId, entryId, inputEl){
   if(!inputEl.files.length) return;
   const statusLabel = inputEl.parentElement.querySelector('.upload-status');
-  if(statusLabel) statusLabel.textContent = 'جارٍ رفع الصور...';
+  if(statusLabel) statusLabel.textContent = 'جارٍ رفع الملفات...';
   try{
     await addFilesToOwnerEntry(clientId, entryId, inputEl.files);
   }catch(err){
