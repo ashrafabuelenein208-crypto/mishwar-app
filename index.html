@@ -4461,7 +4461,9 @@ async function renderClientDocsSection(){
   let files = [];
   try{ files = (await getFilesForClient(currentClientHubId)).filter(f => (f.folder||'general') === 'general'); }catch(e){}
   clientDocsSectionCache = files;
-  body.innerHTML = `
+  docsStatusCtx = 'hub';
+  const _hc = loadClients().find(x=>x.id===currentClientHubId);
+  body.innerHTML = (_hc ? cdDocsStatusHtml(_hc) : '') + `
     <div class="attach-box" style="margin:0;">
       <div class="row-actions" style="margin-top:0;">
         <label class="file-upload-btn" for="clientHubDocsInput">📎 اختيار ملف</label>
@@ -5726,6 +5728,7 @@ async function renderClientDetailBody(){
     body.innerHTML = '<div class="empty">جارٍ التحميل...</div>';
     let files = [];
     try{ files = (await getFilesForClient(c.id)).filter(f => (f.folder||'general') === 'general'); }catch(e){}
+    docsStatusCtx = 'detail';
     body.innerHTML = cdDocsStatusHtml(c) + `
       <div class="attach-box" style="margin:0;">
         <input type="file" multiple onchange="uploadClientDetailFile('general', this)">
@@ -5779,15 +5782,17 @@ function cdDocsStatusHtml(c){
     <div style="font-size:11.5px;color:var(--navy-dim);margin-top:4px;">${c.docsUpdatedAt ? 'آخر تحديث: ' + escapeHtml(c.docsUpdatedAt) : ''}</div>
   </div>`;
 }
+let docsStatusCtx = 'detail';
 async function cdSaveDocsPatch(patch){
-  const c = loadClients().find(x=>x.id===cdClientId), col = officeClientsCol();
+  const _id = docsStatusCtx === 'hub' ? currentClientHubId : cdClientId;
+  const c = loadClients().find(x=>x.id===_id), col = officeClientsCol();
   if(!c || !col) return;
   Object.keys(patch).forEach(k=>{ if(patch[k]===undefined) delete patch[k]; });
   patch.docsUpdatedAt = todayStr();
   Object.assign(c, patch);
   try{ await col.doc(c.id).set(patch, { merge: true }); }
   catch(err){ alert('تعذّر حفظ حالة المستندات: ' + (err && err.message ? err.message : 'غير معروف')); }
-  renderClientDetailBody();
+  if(docsStatusCtx === 'hub') renderClientDocsSection(); else renderClientDetailBody();
 }
 function cdSetDocsStatus(k){ cdSaveDocsPatch({ docsStatus:k, docsPct: k==='complete' ? 100 : (k==='missing' ? 0 : undefined) }); }
 function cdSetDocsPct(v){
@@ -10130,6 +10135,6 @@ document.addEventListener('keydown',e=>{const v=$('clientsItemCardView');if(e.ke
   setInterval(() => { refresh(false); }, 5000);
 })();
 </script>
-<div id="buildTag" style="position:fixed;bottom:4px;left:6px;z-index:99999;font:11px/1 sans-serif;background:#0EA5A4;color:#fff;padding:3px 7px;border-radius:8px;opacity:.85;pointer-events:none;">نسخة ١٢-١٢ • صور+PDF • اكتمال المستندات</div>
+<div id="buildTag" style="position:fixed;bottom:4px;left:6px;z-index:99999;font:11px/1 sans-serif;background:#0EA5A4;color:#fff;padding:3px 7px;border-radius:8px;opacity:.85;pointer-events:none;">نسخة ١٢-١٢ (٢) • اكتمال المستندات</div>
 </body>
 </html>
