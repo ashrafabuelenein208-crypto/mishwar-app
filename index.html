@@ -4724,6 +4724,8 @@ let poasCache = [];
 let currentPoaId = null;
 let currentPoaLetter = null;
 const poaFilesCache = {};
+const poaFilesLoaded = {};
+let poaFilesDirty = true, poaFilesLoading = null;
 
 function poasCol(){
   if(!currentOfficeId) return null;
@@ -4825,7 +4827,7 @@ function poaRowsHtml(items, emptyMsg){
       <div class="poa-card-name" style="cursor:default;">${escapeHtml(p.name)}${poaHolderLine(p)}</div>
       ${poaIsMisfiled(p) ? `<button class="act btn-ghost btn-small" onclick="movePoaLetter('${p.id}','${poaExpectedLetters(p.name)[0]}')">⚠️ انقل لحرف ${poaExpectedLetters(p.name)[0]}</button>` : ''}
       ${custodyBtn}
-      ${n ? `<button class="act btn-primary btn-small" onclick="downloadPoaAll('${p.id}')">تحميل</button>` : '<span class="poa-nofile">بدون ملف</span>'}
+      ${n ? `<button class="act btn-primary btn-small" onclick="downloadPoaAll('${p.id}')">تحميل</button>` : (poaFilesLoaded[p.id] ? '<span class="poa-nofile">بدون ملف</span>' : '<span class="poa-nofile">⏳</span>')}
       <button class="act btn-danger btn-small" onclick="requirePin(()=>deletePoaById('${p.id}'))">حذف</button>
     </div>`;
   }).join('');
@@ -4851,13 +4853,36 @@ async function refreshPoaLetterView(){
   try{
     const snap = await col.orderBy('name').get();
     poasCache = snap.docs.map(d=>Object.assign({ id: d.id }, d.data()));
-    await Promise.all(poasCache.map(async p => { poaFilesCache[p.id] = await getFilesForPoa(p.id).catch(()=>[]); }));
   }catch(err){
     document.getElementById('poaLetterBar').innerHTML = '<div class="empty">محصلش تحميل التوكيلات</div>';
     return;
   }
   if(currentPoaLetter) renderPoaLetterPage(); else renderPoaHome();
+  poaLoadFilesBg();
 }
+
+/* تحميل ملفات التوكيلات في الخلفية (من غير ما يعطّل ظهور القائمة) */
+function poaRerender(){ if(document.getElementById('panel-poas') && document.getElementById('panel-poas').classList.contains('active')){ if(currentPoaLetter) renderPoaLetterPage(); else renderPoaHome(); } }
+function poaLoadFilesBg(){
+  if(poaFilesLoading) return poaFilesLoading;
+  const force = poaFilesDirty; poaFilesDirty = false;
+  const todo = poasCache.filter(p => force || !poaFilesLoaded[p.id]);
+  let i = 0, done = 0;
+  const worker = async () => {
+    while(i < todo.length){
+      const p = todo[i++];
+      try{ poaFilesCache[p.id] = await getFilesForPoa(p.id); }catch(e){ poaFilesCache[p.id] = poaFilesCache[p.id] || []; }
+      poaFilesLoaded[p.id] = true;
+      if(++done % 8 === 0) poaRerender();
+    }
+  };
+  poaFilesLoading = Promise.all([worker(), worker(), worker()]).then(()=>{ poaFilesLoading = null; poaRerender(); }, ()=>{ poaFilesLoading = null; });
+  return poaFilesLoading;
+}
+['handlePoaFileUpload','deletePoaFile','deletePoaById','deletePoa','importPoa'].forEach(n => {
+  const o = window[n];
+  if(typeof o === 'function') window[n] = function(){ poaFilesDirty = true; return o.apply(this, arguments); };
+});
 
 function renderPoaHome(){
   renderPoaOutBox();
@@ -4867,7 +4892,9 @@ function renderPoaHome(){
   if(q){
     bar.style.display = 'none'; sl.style.display = 'block';
     const nq = poaCoreName(q);
-    const items = poasCache.filter(p=>poaCoreName(p.name).startsWith(nq)).sort(poaSortFn);
+    const toks = normalizeArabic(q).split(' ').filter(Boolean);
+    const items = poasCache.filter(p=>{ const cn = poaCoreName(p.name), fn = normalizeArabic(p.name); return cn.startsWith(nq) || toks.every(t => fn.includes(t)); })
+      .sort((a,b)=> (poaCoreName(b.name).startsWith(nq)?1:0) - (poaCoreName(a.name).startsWith(nq)?1:0) || poaSortFn(a,b));
     sl.innerHTML = poaRowsHtml(items, 'مفيش توكيل باسم كده');
     return;
   }
@@ -4965,7 +4992,8 @@ function downloadPoaFile(poaId, fileId){
   document.body.appendChild(a); a.click(); a.remove();
 }
 
-function downloadPoaAll(poaId){
+async function downloadPoaAll(poaId){
+  if(!poaFilesLoaded[poaId]){ try{ poaFilesCache[poaId] = await getFilesForPoa(poaId); poaFilesLoaded[poaId] = true; }catch(e){} }
   (poaFilesCache[poaId]||[]).forEach((f,i)=> setTimeout(()=>downloadPoaFile(poaId, f.id), i*500));
 }
 
@@ -4975,6 +5003,7 @@ async function importPoa(inputEl){
   const col = poasCol();
   if(!col){ alert('لسه بيتحمّل بيانات المكتب، استنى ثانية وجرب تاني'); return; }
   try{
+    await poaLoadFilesBg();
     for(const f of files){
       const name = f.name.replace(/\.[^.]+$/, '').replace(/\s+/g, ' ').trim() || 'توكيل';
       const key = poaCoreName(name);
@@ -10135,7 +10164,7 @@ document.addEventListener('keydown',e=>{const v=$('clientsItemCardView');if(e.ke
   setInterval(() => { refresh(false); }, 5000);
 })();
 </script>
-<div id="buildTag" style="position:fixed;bottom:4px;left:6px;z-index:99999;font:11px/1 sans-serif;background:#0EA5A4;color:#fff;padding:3px 7px;border-radius:8px;opacity:.85;pointer-events:none;">نسخة ١٢-١٢ (٤) • إعدادات</div>
+<div id="buildTag" style="position:fixed;bottom:4px;left:6px;z-index:99999;font:11px/1 sans-serif;background:#0EA5A4;color:#fff;padding:3px 7px;border-radius:8px;opacity:.85;pointer-events:none;">نسخة ١٢-١٢ (٥) • سرعة التوكيلات + بحث</div>
 <script>
 /* ===== بحث شامل + عدّاد المساحة ===== */
 (function(){
@@ -10185,26 +10214,36 @@ const ov=document.createElement('div'); ov.id='gsOv';
 ov.innerHTML='<div class="gh"><input id="gsQ" type="search" placeholder="🔍 اسم شركة / رقم تسجيل ضريبي / اسم ملف…"><button class="act btn-ghost" id="gsX">✕</button></div><div class="gb" id="gsB"></div>';
 document.body.appendChild(ov);
 const mk=(t,h)=>'<h4>'+t+'</h4>'+h;
+const hay=o=>{let t='';for(const [k,v] of Object.entries(o)){if(k==='id'||(typeof v!=='string'&&typeof v!=='number'))continue;const s=String(v);if(s.length>300)continue;t+=' '+s;}return norm(t);};
+const hits=(o,toks)=>{const h=hay(o);return toks.every(t=>h.includes(t));};
+const why=(o,t)=>{for(const [k,v] of Object.entries(o)){if(k==='id'||k==='name'||(typeof v!=='string'&&typeof v!=='number'))continue;const s=String(v);if(s.length<=300&&norm(s).includes(t))return s;}return '';};
 function doSearch(){
-  const q=norm($('gsQ').value.trim()), B=$('gsB'); if(!q){B.innerHTML='<p style="color:var(--navy-dim)">اكتب كلمة للبحث في العملاء والتوكيلات والملفات.</p>'+(IDX.at?'':'<p>⏳ لسه ما اتعملش فهرس للملفات، هيتعمل تلقائي.</p>');return;}
+  const toks=norm($('gsQ').value.trim()).split(/\s+/).filter(Boolean), B=$('gsB');
+  const bar='<div style="font-size:12px;color:var(--navy-dim);margin-bottom:8px;">فهرس الملفات: '+(IDX.at?IDX.n+' ملف • '+ago(IDX.at):'لسه')+' <button class="act btn-ghost btn-small" id="gsRe">🔄 تحديث الفهرس</button></div>';
+  if(!toks.length){B.innerHTML=bar+'<p style="color:var(--navy-dim)">اكتب كلمة أو أكتر (مثلاً: عقد ايجار) للبحث في العملاء والتوكيلات والملفات.</p>';bind();return;}
   const res={c:[],p:[],f:[]};
-  (loadClients()||[]).forEach(c=>{for(const [k,v] of Object.entries(c)){if(typeof v!=='string'&&typeof v!=='number')continue;const t=String(v);if(t.length>200||k==='id')continue;if(norm(t).includes(q)){res.c.push({id:c.id,t:c.name||'—',m:(k==='name'?'':t)});break;}}});
-  (typeof poasCache!=='undefined'?poasCache:[]).forEach(p=>{for(const [k,v] of Object.entries(p)){if(typeof v!=='string')continue;if(v.length>200||k==='id')continue;if(norm(v).includes(q)){res.p.push({id:p.id,t:p.name||p.title||v,m:k==='name'?'':v});break;}}});
-  IDX.files.forEach(f=>{if(norm(f.n+' '+f.on).includes(q)) res.f.push(f);});
-  let h='';
-  if(res.c.length) h+=mk('🏢 العملاء ('+res.c.length+')',res.c.slice(0,25).map(r=>'<div class="gr" data-a="c" data-id="'+E(r.id)+'"><b>'+E(r.t)+'</b>'+(r.m?'<small>'+E(r.m)+'</small>':'')+'</div>').join(''));
-  if(res.p.length) h+=mk('📜 التوكيلات ('+res.p.length+')',res.p.slice(0,25).map(r=>'<div class="gr" data-a="p" data-id="'+E(r.id)+'"><b>'+E(r.t)+'</b>'+(r.m?'<small>'+E(r.m)+'</small>':'')+'</div>').join(''));
-  if(res.f.length) h+=mk('📎 الملفات ('+res.f.length+')',res.f.slice(0,40).map(f=>'<div class="gr" data-a="f'+f.k+'" data-id="'+E(f.o)+'"><b>'+E(f.n)+'</b><small>'+({c:'مستندات عميل',p:'توكيل',t:'إيصال مشوار'}[f.k])+(f.on?' — '+E(f.on):'')+' • '+fmt(f.s)+(f.d?' • '+E(f.d):'')+'</small></div>').join(''));
-  B.innerHTML=h||'<p style="color:var(--navy-dim)">مفيش نتائج.'+(busy?' (الفهرس لسه بيتبني…)':'')+'</p>';
-  B.querySelectorAll('.gr').forEach(el=>el.onclick=()=>go(el.dataset.a,el.dataset.id));
+  (loadClients()||[]).forEach(c=>{if(hits(c,toks)) res.c.push({id:c.id,t:c.name||'—',m:why(c,toks[0])});});
+  (typeof poasCache!=='undefined'?poasCache:[]).forEach(p=>{if(hits(p,toks)) res.p.push({id:p.id,t:p.name||p.title||'—',m:why(p,toks[0])});});
+  IDX.files.forEach(f=>{const h=norm(f.n+' '+f.on+' '+f.fd);if(toks.every(t=>h.includes(t))) res.f.push(f);});
+  const row=(a,r)=>'<div class="gr" data-a="'+a+'" data-id="'+E(r.id)+'"><b>'+E(r.t)+'</b>'+(r.m?'<small>'+E(r.m)+'</small>':'')+'</div>';
+  const cap=(arr,n)=>arr.length>n?' (أول '+n+' من '+arr.length+')':' ('+arr.length+')';
+  let h=bar;
+  if(res.c.length) h+=mk('🏢 العملاء'+cap(res.c,80),res.c.slice(0,80).map(r=>row('c',r)).join(''));
+  if(res.p.length) h+=mk('📜 التوكيلات'+cap(res.p,80),res.p.slice(0,80).map(r=>row('p',r)).join(''));
+  if(res.f.length) h+=mk('📎 الملفات'+cap(res.f,200),res.f.slice(0,200).map(f=>'<div class="gr" data-a="f'+f.k+'" data-id="'+E(f.o)+'"><b>'+E(f.n)+'</b><small>'+({c:'مستندات عميل',p:'توكيل',t:'إيصال مشوار'}[f.k])+(f.on?' — '+E(f.on):'')+' • '+fmt(f.s)+(f.d?' • '+E(f.d):'')+'</small></div>').join(''));
+  B.innerHTML=h+((res.c.length+res.p.length+res.f.length)?'':'<p style="color:var(--navy-dim)">مفيش نتائج'+(busy?' (الفهرس لسه بيتبني…)':'')+'. جرّب كلمة أقصر أو حدّث الفهرس.</p>');
+  bind();
 }
+function bind(){const B=$('gsB');B.querySelectorAll('.gr').forEach(el=>el.onclick=()=>go(el.dataset.a,el.dataset.id));const r=$('gsRe');if(r)r.onclick=async()=>{r.textContent='جارٍ الفهرسة…';await ensurePoas();await scan((d,t)=>{r.textContent='فهرسة '+d+'/'+t;});doSearch();};}
+async function ensurePoas(){try{if(typeof poasCache!=='undefined'&&!poasCache.length&&typeof poasCol==='function'&&poasCol()){const sn=await poasCol().orderBy('name').get();poasCache=sn.docs.map(d=>Object.assign({id:d.id},d.data()));}}catch(e){}}
 function go(a,id){ov.classList.remove('open');
   if(a==='c'||a==='fc'){activateTab('clients');openClientHub(id);if(a==='fc')openCategorySection('مستندات');}
   else if(a==='p'||a==='fp'){activateTab('poas');setTimeout(()=>{try{openPoaDetail(id);}catch(e){}},80);}
   else if(a==='ft'){activateTab('log');}
 }
 async function openSearch(){ov.classList.add('open');$('gsQ').focus();doSearch();
-  if(!IDX.at&&!busy){$('gsB').insertAdjacentHTML('afterbegin','<p id="gsP">⏳ جارٍ فهرسة الملفات…</p>');await scan((d,t)=>{const p=$('gsP');if(p)p.textContent='⏳ فهرسة الملفات '+d+'/'+t;});doSearch();}}
+  await ensurePoas(); doSearch();
+  if((!IDX.at||Date.now()-IDX.at>12*3600*1000)&&!busy){$('gsB').insertAdjacentHTML('afterbegin','<p id="gsP">⏳ جارٍ تحديث فهرس الملفات…</p>');await scan((d,t)=>{const p=$('gsP');if(p)p.textContent='⏳ فهرسة الملفات '+d+'/'+t;});doSearch();}}
 $('gsQ').oninput=doSearch; $('gsX').onclick=()=>ov.classList.remove('open');
 const nb=$('notifBtn'), b=document.createElement('button'); b.type='button'; b.className=nb.className; b.id='gsBtn'; b.title='بحث شامل'; b.setAttribute('aria-label','بحث شامل');
 b.innerHTML='<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg>'; b.onclick=openSearch; nb.parentNode.insertBefore(b,nb);
