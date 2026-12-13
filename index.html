@@ -2200,6 +2200,7 @@ const firebaseConfig = {
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();
 const db = firebase.firestore();
+try{ db.settings({ cacheSizeBytes: firebase.firestore.CACHE_SIZE_UNLIMITED }); db.enablePersistence({ synchronizeTabs:true }).catch(function(){}); }catch(e){}
 auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(()=>{});
 
 let authMode = 'login';
@@ -4827,7 +4828,7 @@ function poaRowsHtml(items, emptyMsg){
       <div class="poa-card-name" style="cursor:default;">${escapeHtml(p.name)}${poaHolderLine(p)}</div>
       ${poaIsMisfiled(p) ? `<button class="act btn-ghost btn-small" onclick="movePoaLetter('${p.id}','${poaExpectedLetters(p.name)[0]}')">⚠️ انقل لحرف ${poaExpectedLetters(p.name)[0]}</button>` : ''}
       ${custodyBtn}
-      ${n ? `<button class="act btn-primary btn-small" onclick="downloadPoaAll('${p.id}')">تحميل</button>` : (poaFilesLoaded[p.id] ? '<span class="poa-nofile">بدون ملف</span>' : '<span class="poa-nofile">⏳</span>')}
+      ${n ? `<button class="act btn-primary btn-small" onclick="downloadPoaAll('${p.id}')">تحميل</button>` : (poaFilesLoaded[p.id] ? '<span class="poa-nofile">بدون ملف</span>' : `<button class="act btn-primary btn-small" onclick="downloadPoaAll('${p.id}')">تحميل</button>`)}
       <button class="act btn-danger btn-small" onclick="requirePin(()=>deletePoaById('${p.id}'))">حذف</button>
     </div>`;
   }).join('');
@@ -4863,22 +4864,34 @@ async function refreshPoaLetterView(){
 
 /* تحميل ملفات التوكيلات في الخلفية (من غير ما يعطّل ظهور القائمة) */
 function poaRerender(){ if(document.getElementById('panel-poas') && document.getElementById('panel-poas').classList.contains('active')){ if(currentPoaLetter) renderPoaLetterPage(); else renderPoaHome(); } }
+const poaServerSynced = {};
 function poaLoadFilesBg(){
   if(poaFilesLoading) return poaFilesLoading;
   const force = poaFilesDirty; poaFilesDirty = false;
-  const todo = poasCache.filter(p => force || !poaFilesLoaded[p.id]);
-  let i = 0, done = 0;
-  const worker = async () => {
-    while(i < todo.length){
-      const p = todo[i++];
-      try{ poaFilesCache[p.id] = await getFilesForPoa(p.id); }catch(e){ poaFilesCache[p.id] = poaFilesCache[p.id] || []; }
-      poaFilesLoaded[p.id] = true;
-      if(++done % 8 === 0) poaRerender();
+  if(force) Object.keys(poaServerSynced).forEach(k => delete poaServerSynced[k]);
+  poaFilesLoading = (async () => {
+    // 1) من النسخة المحفوظة على الجهاز: فوري ومن غير نت
+    for(const p of poasCache){
+      if(poaFilesLoaded[p.id] && !force) continue;
+      try{ const c = await getFilesForPoa(p.id, 'cache'); if(c.length){ poaFilesCache[p.id] = c; poaFilesLoaded[p.id] = true; } }catch(e){}
     }
-  };
-  poaFilesLoading = Promise.all([worker(), worker(), worker()]).then(()=>{ poaFilesLoading = null; poaRerender(); }, ()=>{ poaFilesLoading = null; });
+    poaRerender();
+    // 2) تحديث من السيرفر في الخلفية (مرة لكل جلسة أو بعد أي رفع/حذف)
+    const todo = poasCache.filter(p => !poaServerSynced[p.id]);
+    let i = 0, done = 0;
+    const worker = async () => {
+      while(i < todo.length){
+        const p = todo[i++];
+        try{ poaFilesCache[p.id] = await getFilesForPoa(p.id); poaServerSynced[p.id] = true; }catch(e){ poaFilesCache[p.id] = poaFilesCache[p.id] || []; }
+        poaFilesLoaded[p.id] = true;
+        if(++done % 8 === 0) poaRerender();
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+  })().then(()=>{ poaFilesLoading = null; poaRerender(); }, ()=>{ poaFilesLoading = null; });
   return poaFilesLoading;
 }
+(function(){ let tries = 0; const t = setInterval(function(){ tries++; try{ if(typeof poasCol === 'function' && poasCol()){ clearInterval(t); refreshPoaLetterView(); } }catch(e){} if(tries > 60) clearInterval(t); }, 1500); })();
 ['handlePoaFileUpload','deletePoaFile','deletePoaById','deletePoa','importPoa'].forEach(n => {
   const o = window[n];
   if(typeof o === 'function') window[n] = function(){ poaFilesDirty = true; return o.apply(this, arguments); };
@@ -5104,10 +5117,10 @@ async function deletePoa(){
   }
 }
 
-async function getFilesForPoa(poaId){
+async function getFilesForPoa(poaId, source){
   const col = poaFilesCol(poaId);
   if(!col) return [];
-  const snap = await col.get();
+  const snap = source ? await col.get({ source }) : await col.get();
   return snap.docs.map(d=>Object.assign({ id: d.id }, d.data()));
 }
 
@@ -6284,9 +6297,12 @@ function startChatUnreadWatcher(){
 
         const wasUnread = chatKnownUnreadState[chatId];
         if(chatUnreadWatcherInitialized && isUnread && !wasUnread && chatId !== currentChatId){
+          if(d.isGroup){ showChatToast('g:' + chatId, d.name || 'جروب', d.lastMessage || ''); }
+          else {
           const otherUid = (d.participants || []).find(u => u !== user.uid);
           const otherEmail = (d.participantEmails && d.participantEmails[otherUid]) || otherUid;
           showChatToast(otherUid, otherEmail, d.lastMessage || '');
+          }
         }
         chatKnownUnreadState[chatId] = isUnread;
       });
@@ -6324,6 +6340,7 @@ function handleChatToastClick(){
   clearTimeout(chatToastTimeout);
   if(!chatToastTargetUid) return;
   activateTab('chat');
+  if(String(chatToastTargetUid).indexOf('g:') === 0){ openGroupThread(String(chatToastTargetUid).slice(2)); return; }
   openChatThread(chatToastTargetUid, chatToastTargetLabel);
 }
 
@@ -6352,6 +6369,7 @@ function renderChatThreadsList(){
       const rows = [];
       snap.forEach(doc=>{
         const d = doc.data();
+        if(d.isGroup){ rows.push({ group:true, chatId: doc.id, name: d.name || 'جروب', last: d.lastMessage || '', unread: Array.isArray(d.unreadFor) && d.unreadFor.includes(user.uid) }); return; }
         const otherUid = (d.participants || []).find(u => u !== user.uid);
         if(!otherUid) return;
         const otherEmail = (d.participantEmails && d.participantEmails[otherUid]) || otherUid;
@@ -6360,7 +6378,17 @@ function renderChatThreadsList(){
       });
       const list = document.getElementById('chatThreadsList');
       document.getElementById('chatThreadsEmpty').style.display = rows.length ? 'none' : 'block';
-      list.innerHTML = rows.map(r => `
+      list.innerHTML = rows.map(r => r.group ? `
+        <div class="chat-emp-row" onclick="openGroupThread('${r.chatId}')">
+          <div class="left">
+            <div class="chat-emp-avatar">👥</div>
+            <div class="info">
+              <div class="name">${escapeHtml(r.name)}</div>
+              <div class="last">${escapeHtml(r.last)}</div>
+            </div>
+          </div>
+          ${r.unread ? '<div class="dot"></div>' : ''}
+        </div>` : `
         <div class="chat-emp-row" onclick="openChatThread('${r.uid}', '${escapeHtml(r.email)}')">
           <div class="left">
             <div class="chat-emp-avatar">${initialFromEmail(r.email)}</div>
@@ -6424,6 +6452,7 @@ function removeOfficeMember(uid, name){
 }
 
 function openChatThread(partnerUid, label){
+  window.__grp = null;
   const user = auth.currentUser;
   currentChatPartnerUid = partnerUid;
   currentChatPartnerLabel = label;
@@ -6492,7 +6521,7 @@ function renderChatMessagesBox(){
     return `
       <div class="msg-row ${mine?'me':'them'}">
         <div>
-          <div class="msg-bubble">${bubbleInner}</div>
+          <div class="msg-bubble">${(window.__grp && !mine) ? `<div style="font-size:11.5px;font-weight:800;color:var(--navy);margin-bottom:2px;">${escapeHtml(displayNameFromEmail(m.senderEmail || ''))}</div>` : ''}${bubbleInner}</div>
           <div class="msg-time">${mine ? t + ticksHtml : t}</div>
         </div>
       </div>
@@ -6502,6 +6531,7 @@ function renderChatMessagesBox(){
 }
 
 function closeChatThread(){
+  window.__grp = null;
   currentChatId = null;
   currentChatPartnerUid = null;
   if(chatUnsubMessages){ chatUnsubMessages(); chatUnsubMessages = null; }
@@ -6512,6 +6542,7 @@ function closeChatThread(){
 }
 
 function ensureChatParticipants(){
+  if(window.__grp) return Promise.resolve();
   const user = auth.currentUser;
   return chatDocRef(currentChatId).set({
     participants: [user.uid, currentChatPartnerUid],
@@ -6521,6 +6552,14 @@ function ensureChatParticipants(){
 
 function touchChatMeta(lastMessagePreview, lastMessageId){
   const user = auth.currentUser;
+  if(window.__grp){
+    const others = (window.__grp.participants || []).filter(u => u !== user.uid);
+    const pl = { lastMessage: lastMessagePreview, lastTimestamp: firebase.firestore.FieldValue.serverTimestamp() };
+    if(others.length) pl.unreadFor = firebase.firestore.FieldValue.arrayUnion(...others);
+    if(lastMessageId) pl.lastMessageId = lastMessageId;
+    chatDocRef(currentChatId).update(pl).catch(()=>{});
+    return;
+  }
   const payload = {
     participants: [user.uid, currentChatPartnerUid],
     participantEmails: { [user.uid]: user.email, [currentChatPartnerUid]: currentChatPartnerLabel },
@@ -10164,7 +10203,7 @@ document.addEventListener('keydown',e=>{const v=$('clientsItemCardView');if(e.ke
   setInterval(() => { refresh(false); }, 5000);
 })();
 </script>
-<div id="buildTag" style="position:fixed;bottom:4px;left:6px;z-index:99999;font:11px/1 sans-serif;background:#0EA5A4;color:#fff;padding:3px 7px;border-radius:8px;opacity:.85;pointer-events:none;">نسخة ١٢-١٢ (٥) • سرعة التوكيلات + بحث</div>
+<div id="buildTag" style="position:fixed;bottom:4px;left:6px;z-index:99999;font:11px/1 sans-serif;background:#0EA5A4;color:#fff;padding:3px 7px;border-radius:8px;opacity:.85;pointer-events:none;">نسخة ١٢-١٢ (٧) • جروبات الشات</div>
 <script>
 /* ===== بحث شامل + عدّاد المساحة ===== */
 (function(){
@@ -10266,6 +10305,73 @@ Array.from(home.querySelectorAll(':scope > section')).forEach(s=>{const h=s.quer
 home.parentNode.insertBefore(p, home.nextSibling);
 const _at=window.activateTab;
 window.activateTab=function(n){const r=_at.apply(this,arguments); if(n==='settings'){try{renderAccountSection();}catch(e){}} return r;};
+})();
+
+</script>
+<script>
+/* ===== جروبات الشات ===== */
+(function(){
+const $=id=>document.getElementById(id), E=s=>escapeHtml(String(s==null?'':s));
+const css=document.createElement('style');
+css.textContent='#chatMessages{background:#efeae2}.msg-row.me .msg-bubble{background:#d9fdd3!important;color:#111!important}.msg-row.them .msg-bubble{background:#fff!important}.gc-ov{position:fixed;inset:0;background:rgba(10,20,30,.55);z-index:9999;display:grid;place-items:center;padding:12px}.gc-md{background:var(--panel);border-radius:16px;padding:16px;width:min(460px,100%);max-height:88vh;overflow:auto}.gc-md h3{margin:0 0 10px;color:var(--navy)}.gc-md input[type=text]{width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--line);border-radius:10px;font:inherit;margin-bottom:10px}.gc-u{display:flex;align-items:center;gap:10px;padding:8px 4px;border-bottom:1px solid var(--line)}.gc-u label{flex:1;display:flex;align-items:center;gap:10px;cursor:pointer}';
+document.head.appendChild(css);
+const me=()=>auth.currentUser;
+const isAdminOfGroup=g=>g&&(g.createdBy===me().uid||currentUserRole==='owner');
+function modal(html){const o=document.createElement('div');o.className='gc-ov';o.innerHTML='<div class="gc-md">'+html+'</div>';o.addEventListener('click',e=>{if(e.target===o)o.remove();});document.body.appendChild(o);return o;}
+async function officeUsers(){const sn=await db.collection('users').where('officeId','==',currentOfficeId).get();const r=[];
+  sn.forEach(d=>{const x=d.data();if(d.id===me().uid||(x.status||'pending')!=='approved')return;r.push({uid:d.id,email:x.email||d.id});});
+  r.sort((a,b)=>displayNameFromEmail(a.email).localeCompare(displayNameFromEmail(b.email),'ar'));return r;}
+const picker=(rows)=>rows.length?rows.map(r=>'<div class="gc-u"><label><input type="checkbox" value="'+E(r.uid)+'" data-e="'+E(r.email)+'"> <span class="chat-emp-avatar">'+E(initialFromEmail(r.email))+'</span> '+E(displayNameFromEmail(r.email))+'</label></div>').join(''):'<p style="color:var(--navy-dim)">مفيش موظفين تانيين متاحين.</p>';
+/* ---- إنشاء جروب ---- */
+window.gcNew=async function(){
+  if(!currentOfficeId){alert('لسه بيتحمّل بيانات المكتب، جرب بعد ثواني');return;}
+  const rows=await officeUsers(); const o=modal('<h3>👥 جروب جديد</h3><input type="text" id="gcName" placeholder="اسم الجروب (مثال: فريق الضرائب)"><div style="font-weight:700;margin-bottom:4px;">اختار الأعضاء</div>'+picker(rows)+'<div class="row-actions" style="margin-top:12px;"><button class="act btn-primary" id="gcOk">إنشاء</button><button class="act btn-ghost" id="gcNo">إلغاء</button></div>');
+  o.querySelector('#gcNo').onclick=()=>o.remove();
+  o.querySelector('#gcOk').onclick=async()=>{const name=o.querySelector('#gcName').value.trim();const sel=[...o.querySelectorAll('input[type=checkbox]:checked')];
+    if(!name){alert('اكتب اسم الجروب');return;} if(!sel.length){alert('اختار عضو واحد على الأقل');return;}
+    const u=me(), ids=[u.uid,...sel.map(x=>x.value)], emails={[u.uid]:u.email}; sel.forEach(x=>emails[x.value]=x.dataset.e);
+    try{const ref=db.collection('chats').doc(); await ref.set({isGroup:true,name,participants:ids,participantEmails:emails,createdBy:u.uid,createdAt:firebase.firestore.FieldValue.serverTimestamp(),lastMessage:'تم إنشاء الجروب',lastTimestamp:firebase.firestore.FieldValue.serverTimestamp(),unreadFor:ids.filter(x=>x!==u.uid)});
+      o.remove(); openGroupThread(ref.id);}catch(e){alert('تعذّر إنشاء الجروب: '+(e.message||e));}};
+};
+/* ---- فتح جروب ---- */
+window.openGroupThread=async function(chatId){
+  const u=me(); let snap; try{snap=await chatDocRef(chatId).get();}catch(e){alert('تعذّر فتح الجروب');return;} if(!snap.exists) return;
+  window.__grp=Object.assign({id:chatId},snap.data());
+  currentChatId=chatId; currentChatPartnerUid=null; currentChatPartnerLabel=''; latestChatMessageDocs=[]; currentPartnerLastReadMs=0;
+  ['chatInboxSection','chatNewSection'].forEach(i=>$(i).style.display='none'); $('chatThreadSection').style.display='block';
+  $('chatThreadTitle').textContent='👥 '+window.__grp.name; showInfoBtn(true);
+  chatDocRef(chatId).set({unreadFor:firebase.firestore.FieldValue.arrayRemove(u.uid)},{merge:true}).catch(()=>{});
+  if(chatUnsubChatDoc) chatUnsubChatDoc();
+  chatUnsubChatDoc=chatDocRef(chatId).onSnapshot(d=>{if(!d.exists){closeChatThread();return;} const x=d.data(); if(!(x.participants||[]).includes(u.uid)){closeChatThread();return;} window.__grp=Object.assign({id:chatId},x); $('chatThreadTitle').textContent='👥 '+x.name;},()=>{});
+  if(chatUnsubMessages) chatUnsubMessages();
+  chatUnsubMessages=chatDocRef(chatId).collection('messages').orderBy('timestamp','asc').onSnapshot(s=>{latestChatMessageDocs=s.docs;
+    chatDocRef(chatId).set({unreadFor:firebase.firestore.FieldValue.arrayRemove(u.uid)},{merge:true}).catch(()=>{});renderChatMessagesBox();},()=>{});
+};
+function showInfoBtn(on){let b=$('gcInfoBtn');const h=$('chatThreadHeader');
+  if(!b&&h){b=document.createElement('button');b.id='gcInfoBtn';b.className='act btn-ghost btn-small';b.textContent='ℹ️ الأعضاء';b.style.marginInlineStart='auto';b.onclick=gcInfo;h.appendChild(b);}
+  if(b) b.style.display=on?'inline-block':'none';}
+const _close=window.closeChatThread; window.closeChatThread=function(){showInfoBtn(false);return _close.apply(this,arguments);};
+/* ---- معلومات وإدارة الجروب ---- */
+async function gcInfo(){const g=window.__grp; if(!g) return; const adm=isAdminOfGroup(g), u=me();
+  const rows=(g.participants||[]).map(id=>{const em=(g.participantEmails||{})[id]||id;return '<div class="gc-u"><span class="chat-emp-avatar">'+E(initialFromEmail(em))+'</span><span style="flex:1">'+E(displayNameFromEmail(em))+(id===g.createdBy?' <small>(المنشئ)</small>':'')+(id===u.uid?' <small>(أنت)</small>':'')+'</span>'+(adm&&id!==u.uid?'<button class="act btn-ghost btn-small" data-rm="'+E(id)+'">إزالة</button>':'')+'</div>';}).join('');
+  const o=modal('<h3>👥 '+E(g.name)+'</h3><div style="font-size:12.5px;color:var(--navy-dim);margin-bottom:6px;">'+(g.participants||[]).length+' عضو</div>'+rows+
+   '<div class="row-actions" style="margin-top:12px;">'+(adm?'<button class="act btn-primary btn-small" id="gcAdd">➕ إضافة أعضاء</button><button class="act btn-ghost btn-small" id="gcRen">✏️ تغيير الاسم</button>':'')+'<button class="act btn-ghost btn-small" id="gcLeave" style="color:var(--red)">🚪 خروج من الجروب</button><button class="act btn-ghost btn-small" id="gcX">إغلاق</button></div>');
+  o.querySelector('#gcX').onclick=()=>o.remove();
+  o.querySelectorAll('[data-rm]').forEach(b=>b.onclick=async()=>{if(!confirm('إزالة العضو من الجروب؟'))return;const id=b.dataset.rm;
+    try{await chatDocRef(g.id).update({participants:firebase.firestore.FieldValue.arrayRemove(id),['participantEmails.'+id]:firebase.firestore.FieldValue.delete(),unreadFor:firebase.firestore.FieldValue.arrayRemove(id)});o.remove();}catch(e){alert('تعذّرت الإزالة: '+(e.message||e));}});
+  const ren=o.querySelector('#gcRen'); if(ren) ren.onclick=async()=>{const n=prompt('اسم الجروب الجديد:',g.name);if(n&&n.trim()){try{await chatDocRef(g.id).update({name:n.trim()});o.remove();}catch(e){alert('تعذّر التغيير');}}};
+  const add=o.querySelector('#gcAdd'); if(add) add.onclick=async()=>{o.remove();const all=await officeUsers();const rest=all.filter(r=>!(g.participants||[]).includes(r.uid));
+    const o2=modal('<h3>➕ إضافة أعضاء</h3>'+picker(rest)+'<div class="row-actions" style="margin-top:12px;"><button class="act btn-primary" id="gcOk2">إضافة</button><button class="act btn-ghost" id="gcNo2">إلغاء</button></div>');
+    o2.querySelector('#gcNo2').onclick=()=>o2.remove();
+    o2.querySelector('#gcOk2').onclick=async()=>{const sel=[...o2.querySelectorAll('input[type=checkbox]:checked')];if(!sel.length){o2.remove();return;}
+      const upd={participants:firebase.firestore.FieldValue.arrayUnion(...sel.map(x=>x.value)),lastMessage:'تمت إضافة أعضاء جدد',lastTimestamp:firebase.firestore.FieldValue.serverTimestamp()};
+      sel.forEach(x=>upd['participantEmails.'+x.value]=x.dataset.e);
+      try{await chatDocRef(g.id).update(upd);o2.remove();}catch(e){alert('تعذّرت الإضافة: '+(e.message||e));}};};
+  o.querySelector('#gcLeave').onclick=async()=>{if(!confirm('تخرج من الجروب؟'))return;
+    try{await chatDocRef(g.id).update({participants:firebase.firestore.FieldValue.arrayRemove(u.uid),['participantEmails.'+u.uid]:firebase.firestore.FieldValue.delete()});o.remove();closeChatThread();}catch(e){alert('تعذّر الخروج: '+(e.message||e));}};
+}
+/* ---- زرار جروب جديد ---- */
+const ns=$('chatNewSection'); if(ns&&!$('gcNewBtn')){const b=document.createElement('button');b.id='gcNewBtn';b.className='act btn-primary';b.style.cssText='width:100%;margin-bottom:10px;';b.textContent='👥 جروب جديد';b.onclick=gcNew;ns.insertBefore(b,ns.firstChild);}
 })();
 
 </script>
